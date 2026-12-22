@@ -57,6 +57,38 @@ def test_frozen_camera_is_reported_when_the_robot_data_is_fine():
 
 
 @few
+@given(lag=st.integers(2, 10), start=st.sampled_from([0, 40]))
+def test_camera_that_lags_behind_the_robot(lag, start):
+    """The picture keeps moving, so nothing is frozen; it is just late, perhaps only from frame 40."""
+
+    def delay(ep):
+        for k in range(start, len(ep)):
+            bar = (k - lag) % 88
+            ep.video[k, 32:] = 90
+            ep.video[k, 32:, bar : bar + 8] = 250
+
+    [found] = damaged(delay, video=True).findings
+    assert (found.check, found.feature) == ("camera_out_of_sync", "observation.images.top")
+    assert found.lag_frames == lag
+    assert found.frame_start <= start + 30
+    assert start == 0 or found.frame_start >= start - 30  # good frames are not blamed
+
+
+@pytest.mark.parametrize("wrong", ["other_episode", "same_scene_other_motion"])
+def test_camera_that_shows_the_wrong_episode(wrong):
+    """What a bad video offset does. In one scene the background matches and only motion differs."""
+
+    def swap(ep):
+        if wrong == "other_episode":
+            ep.video = make_episodes(video=True)[2].video[: len(ep)]
+        else:
+            ep.video = ep.video[::-1].copy()
+
+    [found] = damaged(swap, video=True).findings
+    assert (found.check, found.feature) == ("wrong_pictures", "observation.images.top")
+
+
+@few
 @given(start=start_frame, count=st.integers(1, 12), renumbered=st.booleans())
 def test_dropped_frames_are_not_mistaken_for_bad_actions(start, count, renumbered):
     """With renumbered timestamps B looks perfectly regular, just shorter and "diverged"."""
