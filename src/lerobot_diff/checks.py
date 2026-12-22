@@ -201,3 +201,76 @@ def frozen_video(a: np.ndarray, b: np.ndarray) -> list[tuple[int, int]]:
 def still_video(x: np.ndarray) -> list[tuple[int, int]]:
     step = np.abs(np.diff(x, axis=0)).max(axis=1)
     return [(s, e + 1) for s, e in runs(step < STILL) if e + 1 - s >= MIN_FREEZE]
+
+
+# Measured on SO-101, ALOHA and PushT video: good conversions, re-encoded or not, always fit best
+# at lag 0 and leave under 3% of the camera's own movement unexplained. A delay of one frame at
+# least halves the error at the right lag, and another episode leaves about 45% or more.
+WINDOW = 30  # frames
+MAX_PICTURE_LAG = 30  # frames
+MIN_GAIN = 0.05  # grey levels that the right lag must win on average
+UNEXPLAINED = 0.15  # of the camera's own movement: up to this, a lag accounts for the pictures
+OTHER_SCENE = 25.0  # grey levels; colour conversion shifts brightness by up to about 20
+
+
+@dataclass
+class PictureFault:
+    lags: list[int]  # empty if no delay explains the difference
+    start: int
+    end: int
+
+
+def picture_fault(a: np.ndarray, b: np.ndarray, ignore: np.ndarray) -> PictureFault | None:
+    """Pictures of b that belong to another moment, or to no moment, of a: (frames, blocks)."""
+    n = len(a)
+    if n - np.count_nonzero(ignore) < 20:
+        return None
+    shift = np.median((b - a)[~ignore], axis=0)
+    if np.abs(shift).mean() > OTHER_SCENE:
+        return PictureFault([], 0, n)
+    # A constant change of contrast or brightness, as from a colour conversion, is not a fault.
+    b = b * np.clip(a[~ignore].std() / max(b[~ignore].std(), 1e-6), 0.7, 1.4)
+    b = b - np.median((b - a)[~ignore], axis=0)
+
+    lags = [lag for lag in range(-MAX_PICTURE_LAG, MAX_PICTURE_LAG + 1) if abs(lag) < n]
+    errors = np.full((len(lags), n), np.nan)  # how badly each lag explains each frame
+    for row, lag in zip(errors, lags, strict=True):
+        x, y = _lagged(a, b, lag)
+        row[max(lag, 0) : n + min(lag, 0)] = np.abs(x - y).mean(axis=1)
+    errors[:, ignore] = np.nan
+    now = errors[lags.index(0)]
+    movement = np.abs(a - a.mean(axis=0)).mean()
+
+    late: list[tuple[int, int]] = []  # (lag, window start)
+    wrong: list[int] = []
+    width = min(WINDOW, n)
+    for start in sorted({*range(0, n - width + 1, WINDOW // 2), n - width}):
+        part = errors[:, start : start + width]
+        usable = np.count_nonzero(np.isfinite(part), axis=1) >= min(20, width)
+        if not usable[lags.index(0)]:
+            continue
+        mean = np.full(len(lags), np.inf)
+        mean[usable] = np.nanmean(part[usable], axis=1)
+        best, current = int(np.argmin(mean)), mean[lags.index(0)]
+        fits = mean[best] < min(0.5 * current, UNEXPLAINED * movement)
+        if fits and current - mean[best] > MIN_GAIN:
+            late.append((lags[best], start))
+        elif mean[best] > max(1.0, UNEXPLAINED * movement):
+            wrong.append(start)
+    if late and len(late) >= len(wrong):  # episodes of one task look alike for a moment
+        found = sorted({lag for lag, _ in late})
+        if len(found) > 1:  # the delay changes along the way
+            return PictureFault(found, late[0][1], late[-1][1] + width)
+        gain = np.nan_to_num(now - errors[lags.index(found[0])])
+        return PictureFault(found, *_best_stretch(gain))
+    if wrong:
+        return PictureFault([], wrong[0], wrong[-1] + width)
+    return None
+
+
+def _best_stretch(gain: np.ndarray) -> tuple[int, int]:
+    """[start, end) with the largest sum."""
+    total = np.r_[0.0, np.cumsum(gain)]
+    drop = total - np.minimum.accumulate(total)
+    end = int(np.argmax(drop))
+    return int(np.argmin(total[: end + 1])), end

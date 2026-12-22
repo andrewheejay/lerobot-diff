@@ -59,7 +59,7 @@ def test_frozen_camera_is_reported_when_the_robot_data_is_fine():
 @few
 @given(lag=st.integers(2, 10), start=st.sampled_from([0, 40]))
 def test_camera_that_lags_behind_the_robot(lag, start):
-    """The picture keeps moving, so nothing is frozen; it is just late, perhaps only from frame 40."""
+    """The picture keeps moving, so nothing is frozen; it is late, maybe only from frame 40."""
 
     def delay(ep):
         for k in range(start, len(ep)):

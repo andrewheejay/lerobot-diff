@@ -22,6 +22,9 @@ range of episodes.
 
 Exit codes: `0` no regressions, `1` regressions found, `2` could not compare.
 
+In the viewer, Space plays, the arrow keys step (Shift: 10 frames), Home and End jump, and J and K
+change episode.
+
 ## How much is checked
 
 Episode counts, lengths, tasks, fps and columns are compared for every episode. Frame by frame,
@@ -36,6 +39,8 @@ episodes were inspected.
 | `action_divergence`, `state_drift` | A value is off by 5% of its joint's range or more, is NaN, or runs late |
 | `signal_drift` | The same, for any other numeric column |
 | `frozen_frames` | A signal or camera repeats for 8 frames or more while A's moves |
+| `camera_out_of_sync` | The pictures run ahead of or behind the robot data, compared with A |
+| `wrong_pictures` | The pictures do not match A's, as when they come from another episode |
 | `dropped_frames`, `extra_frames` | Rows are missing or added, even if timestamps were renumbered |
 | `timestamp_jitter` | A step differs from 1/fps by more than 0.1 ms, or the clock starts late or runs away, and A's does not |
 | `language_missing`, `language_changed` | A task, subtask or other label is gone or different |
@@ -51,8 +56,8 @@ Flaws that A already has, and things only B has, are listed as notes and do not 
 - Two different sets of demonstrations, such as a train and a test split, share no recordings. The
   tool says so and compares only their structure, labels and clocks.
 - Drift below 5% of a joint's range is not reported unless it is a constant delay.
-- Camera pictures are only checked for freezes and missing frames. A camera that shows the wrong
-  episode, or lags behind the robot, is not detected.
+- Camera sync is judged against A, so a delay that A has too is not noticed. Neither is one in a
+  picture that hardly moves. Delays over 30 frames show up as `wrong_pictures`.
 
 ## Develop
 

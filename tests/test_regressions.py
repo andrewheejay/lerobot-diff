@@ -194,3 +194,11 @@ def test_the_summary_states_the_verdict(tmp_path, pair, capsys):
         ep.action, ep.state = np.random.default_rng(i).normal(size=(2, len(ep), 3))
     compare(pair[0], write(tmp_path / "c", others), tmp_path)
     assert "two unrelated datasets" in capsys.readouterr().out
+
+
+def test_a_colour_conversion_is_not_a_wrong_picture(tmp_path):
+    episodes = make_episodes(video=True)
+    a = write(tmp_path / "a", episodes)
+    for ep in episodes:
+        ep.video = (ep.video * 0.86 + 16).astype(np.uint8)  # full range to limited range
+    assert compare(a, write(tmp_path / "b", episodes), tmp_path).findings == []

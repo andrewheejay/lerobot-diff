@@ -693,10 +693,27 @@ def _compare_camera(
         return
     left = left[video_rows(a, len(left), report.a.fps)[rows_a]]
     right = right[video_rows(b, len(right), report.b.fps)[rows_b]]
+    frozen = np.zeros(len(right), dtype=bool)
     for start, end in checks.frozen_video(left, right):
         message = f"picture stands still for {end - start} frames while A's changes"
         span = {"frame_start": int(rows_b[start]), "frame_end": int(rows_b[end - 1]) + 1}
         add("frozen_frames", message, camera, count=end - start, **span)
+        frozen[start:end] = True
+
+    fault = checks.picture_fault(left, right, frozen)
+    if fault is None:
+        return
+    span = {"frame_start": int(rows_b[fault.start]), "frame_end": int(rows_b[fault.end - 1]) + 1}
+    if not fault.lags:
+        message = "pictures do not match A's at this or any nearby moment"
+        add("wrong_pictures", message, camera, **span)
+        return
+    lag = max(fault.lags, key=abs)
+    size = abs(lag)
+    late = "behind" if lag > 0 else "ahead of"
+    amount = f"{size} frame{'s' * (size != 1)}" if len(fault.lags) == 1 else f"up to {size} frames"
+    message = f"pictures run {amount} {late} the robot data, compared with A"
+    add("camera_out_of_sync", message, camera, lag_frames=lag, **span)
 
 
 def video_rows(data: EpisodeData, frames: int, fps: float) -> np.ndarray:

@@ -80,36 +80,6 @@ figure img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: contain
 .chart line { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
 #bar { display: flex; gap: 12px; align-items: center; margin: 20px 0 8px; }
 
-/* Layout "timeline": pictures on the left, signals as long tracks on the right. */
-[data-layout=timeline] #app { grid-template-columns: 1fr; }
-[data-layout=timeline] #side { position: static; height: auto; display: flex; gap: 28px;
-  border: 0; border-bottom: 1px solid var(--line); max-height: 190px; }
-[data-layout=timeline] #list { flex: 1; }
-[data-layout=timeline] h2, [data-layout=timeline] summary { margin: 0 0 4px; }
-[data-layout=timeline] .episode, [data-layout=timeline] .whole { display: inline-block;
-  width: auto; max-width: 340px; }
-[data-layout=timeline] #main { display: grid; grid-template-columns: 400px minmax(0, 1fr);
-  grid-template-rows: auto auto auto 1fr; column-gap: 24px; align-items: start; }
-[data-layout=timeline] #title { grid-area: 1 / 1 / 2 / 3; }
-[data-layout=timeline] #controls { grid-area: 2 / 1 / 3 / 3; }
-[data-layout=timeline] #found { grid-area: 3 / 1; margin-top: 8px; }
-[data-layout=timeline] #frames { grid-area: 4 / 1; grid-template-columns: 1fr; }
-[data-layout=timeline] #signals { grid-area: 3 / 2 / 5 / 3; }
-[data-layout=timeline] #bar { margin-top: 12px; }
-[data-layout=timeline] #charts { grid-template-columns: 1fr; gap: 4px; }
-[data-layout=timeline] .chart svg { height: 64px; }
-
-/* Layout "report": one reading column, findings first and large. */
-[data-layout=report] #app { display: block; max-width: 920px; margin: auto; }
-[data-layout=report] #side { position: static; height: auto; border: 0; background: none;
-  padding: 40px 20px 0; }
-[data-layout=report] #side h1 { font-size: 28px; }
-[data-layout=report] section, [data-layout=report] details { display: flow-root; }
-[data-layout=report] .episode { display: inline-block; width: auto; }
-[data-layout=report] #main { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 24px; }
-[data-layout=report] #title h1 { font-size: 24px; }
-[data-layout=report] #found button { font-size: 16px; padding: 10px 14px; }
-
 @media (max-width: 760px) {
   #app { display: block; }
   #side { position: static; height: auto; }
@@ -143,7 +113,8 @@ figure img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: contain
     <section id="signals">
       <div id="bar"><select id="signal" aria-label="Signal"></select>
         <span><span class="key a"></span>A</span><span><span class="key b"></span>B</span>
-        <span class="quiet">Red bands are flagged frames. Click a chart to jump there.</span></div>
+        <span class="quiet">Red bands are flagged frames. Click a chart to jump there.
+          Keys: Space plays, ← → step (Shift: 10), Home and End, J and K change episode.</span></div>
       <div id="charts"></div>
     </section>
   </main>
@@ -158,9 +129,6 @@ const el = (tag, props = {}, ...kids) => {
 const words = (check) => check.replaceAll("_", " ");
 const slider = $("#track input");
 let report, data, episode, findings = [], row = 0, timer = null, wanted = 0;
-
-const layout = new URLSearchParams(location.search).get("layout");
-if (layout) document.body.dataset.layout = layout;
 
 async function start() {
   report = await (await fetch("/api/report")).json();
@@ -320,7 +288,7 @@ const address = (side, r) =>
   `/api/frame/${side}/${episode}/${r}?camera=${encodeURIComponent($("#camera").value)}&run=${report.run}`;
 
 function stop() { clearInterval(timer); timer = null; $("#play").textContent = "Play"; }
-$("#play").onclick = () => {
+function play() {
   if (timer) return stop();
   $("#play").textContent = "Pause";
   if (row >= slider.max) go(0);
@@ -330,7 +298,31 @@ $("#play").onclick = () => {
     if (row >= slider.max) return stop();
     go(row + 1);
   }, 1000 / report.b.fps);
-};
+}
+$("#play").onclick = play;
+
+function neighbour(step) {
+  const shown = [...document.querySelectorAll(".episode")].filter((b) => b.checkVisibility());
+  const at = shown.findIndex((b) => b.id === `ep-${episode}`);
+  const next = shown[at + step];
+  if (next) { next.click(); next.scrollIntoView({ block: "nearest" }); }
+}
+
+addEventListener("keydown", (ev) => {
+  // Menus keep their own keys, and Space still presses whichever button has the focus.
+  if (!data || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest("select")) return;
+  const step = ev.shiftKey ? 10 : 1;
+  const keys = {
+    " ": () => ev.target.closest("button, summary") ? false : play(),
+    ArrowLeft: () => { stop(); go(row - step); },
+    ArrowRight: () => { stop(); go(row + step); },
+    Home: () => { stop(); go(0); },
+    End: () => { stop(); go(+slider.max); },
+    j: () => neighbour(1),
+    k: () => neighbour(-1),
+  };
+  if (keys[ev.key] && keys[ev.key]() !== false) ev.preventDefault();
+});
 slider.oninput = () => { stop(); go(+slider.value); };
 $("#camera").onchange = () => go(row);
 $("#signal").onchange = () => { draw(); readout(row); };

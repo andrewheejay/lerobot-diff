@@ -32,7 +32,7 @@ Download once (82 MB), then damage a copy (about 15 s):
     uv run python scripts/inject_defects.py .data/original .data/damaged
     uv run lerobot-diff .data/original .data/damaged --json .data/report.json
 
-The injector prints what it did. Expect exactly these five findings and nothing in other episodes:
+The injector prints what it did. Expect exactly these seven findings and nothing in other episodes:
 
 | Episode | Finding | Where |
 |---|---|---|
@@ -41,13 +41,15 @@ The injector prints what it did. Expect exactly these five findings and nothing 
 | 3 | timestamp jitter | frame 80 |
 | 4 | frozen frames, `observation.state` | frames 60-99 |
 | 5 | dropped frames, 12 | frame 70 |
+| 6 | camera out of sync, `observation.images.side`, 4 frames behind | whole episode |
+| 7 | wrong pictures, `observation.images.side` | whole episode |
 
 ## 5. Look at the viewer
 
     uv run lerobot-diff .data/original .data/damaged --view
 
 Open episode 1. While playing frames 60-99, A must move and B must stand still. Episode 5 must show
-A jumping 12 frames ahead of B at frame 70. For a picture without a window:
+A jumping 12 frames ahead of B at frame 70. Check the keys too: Space, arrows, Home, End, J and K. For a picture without a window:
 
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --window-size=1400,1000 \
       --virtual-time-budget=8000 --screenshot=.data/viewer.png http://127.0.0.1:8765
