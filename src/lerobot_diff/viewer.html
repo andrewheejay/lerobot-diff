@@ -79,6 +79,7 @@ figure img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: contain
 .chart rect { fill: var(--wash); }
 .chart line { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
 #bar { display: flex; gap: 12px; align-items: center; margin: 20px 0 8px; }
+#bar > :not(.quiet) { flex: none; }
 
 @media (max-width: 760px) {
   #app { display: block; }
