@@ -117,12 +117,22 @@ def pair_episodes(
     if lengths_a == lengths_b and len(set(lengths_a)) > 1:
         return in_order, [], []  # equal, varied lengths already prove the order
     signals = [s for s in shared_signals(a, b) if s.startswith(MOTION)]
+    if not signals:  # nothing to recognise an episode by
+        shared = len(in_order)
+        return in_order, a.episodes[shared:], b.episodes[shared:]
     signs_a = a.signatures(signals)
     signs_b = b.signatures(signals) if signs_a is not None else None
     usable = signs_a is not None and signs_b is not None and signs_a.shape[1] == signs_b.shape[1]
     if usable and len(lengths_a) * len(lengths_b) <= 4e7:
         assert signs_a is not None and signs_b is not None
         chosen = _nearest(np.c_[lengths_a, signs_a], np.c_[lengths_b, signs_b])
+        # If one signal was changed everywhere, another one alone may still identify an episode.
+        ends = np.cumsum([2 * int(np.prod(a.features[s]["shape"])) for s in signals])
+        for start, end in zip([0, *ends[:-1]], ends, strict=True):
+            used = set(chosen.values())
+            for i, j in _nearest(signs_a[:, start:end], signs_b[:, start:end]).items():
+                if i not in chosen and j not in used:
+                    chosen[i] = j
     elif lengths_a == lengths_b:
         return in_order, [], []
     else:
@@ -154,9 +164,8 @@ def _nearest(a: np.ndarray, b: np.ndarray) -> dict[int, int]:
     def best(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         index, sure = np.empty(len(x), dtype=int), np.empty(len(x), dtype=bool)
         for i, row in enumerate(x):
-            # The root and the cap make exact matches count for more than misses, so an untouched
-            # state still identifies an episode whose actions were all changed.
-            distance = np.sqrt(np.minimum(np.abs(y - row), 1)).mean(axis=1)
+            # Each number counts at most 1, so one broken joint cannot outvote the others.
+            distance = np.minimum(np.abs(y - row), 1).mean(axis=1)
             index[i] = np.argmin(distance)
             nearest = distance[index[i]]
             others = np.delete(distance, index[i])
@@ -363,11 +372,11 @@ def _compare_pair(
     if y.length != len(b) and x.length == len(a):
         message = f"B's metadata says {y.length} frames, its data has {len(b)}"
         add("wrong_metadata", message, "length")
-    if _miscounted(b) and not _miscounted(a):
-        add("wrong_metadata", "B's frame_index does not count 0, 1, 2, ...", "frame_index")
 
     motion = [s for s in signals if s.startswith(MOTION)] or signals
     rows_a, rows_b, lost, gained = _line_up(report, a, b, motion, scales)
+    if _miscounted(b) and not _miscounted(a) and not lost:  # dropped rows leave a gap anyway
+        add("wrong_metadata", "B's frame_index does not count 0, 1, 2, ...", "frame_index")
     out.path = np.interp(np.arange(len(b)), rows_b, rows_a).round().astype(int).tolist()
 
     matches = [

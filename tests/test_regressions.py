@@ -189,6 +189,8 @@ def test_resampling_with_a_dropped_frame(tmp_path):
 def test_the_summary_states_the_verdict(tmp_path, pair, capsys):
     compare(*pair, tmp_path)
     assert "No regressions found." in capsys.readouterr().out
-    different = write(tmp_path / "c", make_episodes(6)[3:])
-    compare(pair[0], different, tmp_path)
+    others = make_episodes()
+    for i, ep in enumerate(others):
+        ep.action, ep.state = np.random.default_rng(i).normal(size=(2, len(ep), 3))
+    compare(pair[0], write(tmp_path / "c", others), tmp_path)
     assert "two unrelated datasets" in capsys.readouterr().out
