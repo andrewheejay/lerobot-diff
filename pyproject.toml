@@ -1,0 +1,17 @@
+[project]
+name = "lerobot-diff"
+version = "0.1.0"
+description = "Compare two LeRobot datasets and flag data-quality regressions"
+requires-python = ">=3.11"
+dependencies = ["av>=14", "huggingface-hub>=0.30", "numpy>=2", "pyarrow>=18"]
+
+[dependency-groups]
+dev = ["hypothesis>=6", "pytest>=8", "pytest-xdist>=3"]
+
+[tool.uv]
+package = false # becomes a real package once src/ exists (after test review)
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not hub'"
+markers = ["hub: needs the network; streams from the Hugging Face Hub"]
