@@ -79,16 +79,17 @@ def write(root, episodes, version="v3.0", fps=FPS, crf=18, first_task_index=0):
                 rows[-1] |= {v + "to_timestamp": (start + len(ep)) / fps}
         start += len(ep)
 
+    joined = pa.concat_tables(tables, promote_options="default")  # unlabelled episodes get nulls
     if v3:  # many episodes per file
         data_path = "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
         video_path = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4"
-        _parquet(root / "data/chunk-000/file-000.parquet", pa.concat_tables(tables))
+        _parquet(root / "data/chunk-000/file-000.parquet", joined)
         _parquet(root / "meta/episodes/chunk-000/file-000.parquet", pa.Table.from_pylist(rows))
         names = {"task_index": list(tasks.values()), "task": list(tasks)}
         _parquet(root / "meta/tasks.parquet", pa.table(names))
         if episodes[0].video is not None:
-            joined = np.concatenate([ep.video for ep in episodes])
-            _mp4(root / f"videos/{CAMERA}/chunk-000/file-000.mp4", joined, fps, crf)
+            frames = np.concatenate([ep.video for ep in episodes])
+            _mp4(root / f"videos/{CAMERA}/chunk-000/file-000.mp4", frames, fps, crf)
     else:  # one file per episode
         data_path = "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet"
         video_path = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
@@ -101,7 +102,7 @@ def write(root, episodes, version="v3.0", fps=FPS, crf=18, first_task_index=0):
         _jsonl(root / "meta/tasks.jsonl", named)
 
     features = {}
-    for field in tables[0].schema:
+    for field in joined.schema:
         vector = field.name in ("action", "observation.state")
         width = field.type.list_size if vector else 1
         dtype = "float32" if vector or field.name == "timestamp" else "int64"

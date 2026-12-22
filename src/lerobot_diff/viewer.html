@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>lerobot-diff</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #fff; --ink: #191919; --quiet: #666; --line: #e2e2e0;
+  --a: #257de0; --b: #f47230; --bad: #dc3c3d; --wash: #dc3c3d1f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111; --surface: #191919; --ink: #efefef; --quiet: #9c9c9c; --line: #333;
+    --a: #338ced; --b: #e76624; --bad: #ec5b5c; --wash: #ec5b5c33;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, sans-serif; }
+button, select { font: inherit; color: inherit; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--quiet); }
+:focus-visible { outline: 2px solid var(--a); outline-offset: 1px; }
+h2 { font-size: 12px; font-weight: 600; color: var(--quiet); margin: 18px 0 6px; }
+.quiet { color: var(--quiet); }
+.key { display: inline-block; width: 14px; height: 3px; border-radius: 2px;
+  vertical-align: middle; margin-right: 6px; }
+.key.a { background: var(--a); } .key.b { background: var(--b); }
+
+#app { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+#side { border-right: 1px solid var(--line); background: var(--surface); padding: 16px;
+  position: sticky; top: 0; height: 100vh; overflow: auto; }
+#side h1 { font-size: 16px; margin: 0 0 10px; }
+#side .source { overflow-wrap: anywhere; }
+#main { padding: 16px 20px 40px; min-width: 0; }
+summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--quiet); margin: 18px 0 6px; }
+
+.episode { display: block; width: 100%; text-align: left; border-color: transparent;
+  background: none; padding: 6px 8px; }
+.episode[aria-current=true] { background: var(--page); border-color: var(--line); }
+.episode small { display: block; color: var(--quiet); }
+.whole { padding: 4px 8px; overflow-wrap: anywhere; }
+
+#title { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+#title h1 { font-size: 20px; margin: 0; }
+#found { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+#found button { text-align: left; border-left: 3px solid var(--bad); }
+#found b { display: inline-block; }
+#found b::first-letter { text-transform: uppercase; }
+
+#frames { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1300px; }
+figure { margin: 0; min-width: 0; }
+figcaption { margin-bottom: 4px; }
+figure img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: contain;
+  background: #000; border-radius: 6px; color: #aaa; }
+
+#controls { display: flex; gap: 10px; align-items: center; margin: 10px 0 4px; }
+#track { position: relative; flex: 1; min-width: 0; }
+#track input { width: 100%; margin: 0; display: block; accent-color: var(--ink); }
+#marks { position: relative; height: 6px; margin: 0 8px; }
+#marks i { position: absolute; height: 6px; min-width: 3px; background: var(--bad);
+  border-radius: 2px; }
+#now { min-width: 96px; font-variant-numeric: tabular-nums; }
+
+#charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; }
+.chart header { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
+.chart header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart.flagged strong::after { content: " \26A0"; color: var(--bad); }
+.chart svg { display: block; width: 100%; height: 90px; cursor: crosshair; }
+.chart path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart path.a { stroke: var(--a); stroke-width: 5; opacity: .55; }
+.chart path.b { stroke: var(--b); }
+.chart rect { fill: var(--wash); }
+.chart line { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#bar { display: flex; gap: 12px; align-items: center; margin: 20px 0 8px; }
+
+/* Layout "timeline": pictures on the left, signals as long tracks on the right. */
+[data-layout=timeline] #app { grid-template-columns: 1fr; }
+[data-layout=timeline] #side { position: static; height: auto; display: flex; gap: 28px;
+  border: 0; border-bottom: 1px solid var(--line); max-height: 190px; }
+[data-layout=timeline] #list { flex: 1; }
+[data-layout=timeline] h2, [data-layout=timeline] summary { margin: 0 0 4px; }
+[data-layout=timeline] .episode, [data-layout=timeline] .whole { display: inline-block;
+  width: auto; max-width: 340px; }
+[data-layout=timeline] #main { display: grid; grid-template-columns: 400px minmax(0, 1fr);
+  grid-template-rows: auto auto auto 1fr; column-gap: 24px; align-items: start; }
+[data-layout=timeline] #title { grid-area: 1 / 1 / 2 / 3; }
+[data-layout=timeline] #controls { grid-area: 2 / 1 / 3 / 3; }
+[data-layout=timeline] #found { grid-area: 3 / 1; margin-top: 8px; }
+[data-layout=timeline] #frames { grid-area: 4 / 1; grid-template-columns: 1fr; }
+[data-layout=timeline] #signals { grid-area: 3 / 2 / 5 / 3; }
+[data-layout=timeline] #bar { margin-top: 12px; }
+[data-layout=timeline] #charts { grid-template-columns: 1fr; gap: 4px; }
+[data-layout=timeline] .chart svg { height: 64px; }
+
+/* Layout "report": one reading column, findings first and large. */
+[data-layout=report] #app { display: block; max-width: 920px; margin: auto; }
+[data-layout=report] #side { position: static; height: auto; border: 0; background: none;
+  padding: 40px 20px 0; }
+[data-layout=report] #side h1 { font-size: 28px; }
+[data-layout=report] section, [data-layout=report] details { display: flow-root; }
+[data-layout=report] .episode { display: inline-block; width: auto; }
+[data-layout=report] #main { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 24px; }
+[data-layout=report] #title h1 { font-size: 24px; }
+[data-layout=report] #found button { font-size: 16px; padding: 10px 14px; }
+
+@media (max-width: 760px) {
+  #app { display: block; }
+  #side { position: static; height: auto; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <nav id="side">
+    <div>
+      <h1>lerobot-diff</h1>
+      <div class="source"><span class="key a"></span>A <span id="source-a"></span></div>
+      <div class="source"><span class="key b"></span>B <span id="source-b"></span></div>
+      <p class="quiet" id="coverage"></p>
+    </div>
+    <div id="list"></div>
+  </nav>
+  <main id="main">
+    <div id="title"><h1></h1><span class="quiet"></span></div>
+    <div id="found"></div>
+    <div id="controls">
+      <button id="play">Play</button>
+      <div id="track"><input type="range" min="0" value="0" aria-label="Frame"><div id="marks"></div></div>
+      <span id="now"></span>
+      <select id="camera" aria-label="Camera"></select>
+    </div>
+    <div id="frames">
+      <figure><figcaption><span class="key a"></span>A <span class="quiet" id="cap-a"></span></figcaption><img id="img-a" alt="A"></figure>
+      <figure><figcaption><span class="key b"></span>B <span class="quiet" id="cap-b"></span></figcaption><img id="img-b" alt="B"></figure>
+    </div>
+    <section id="signals">
+      <div id="bar"><select id="signal" aria-label="Signal"></select>
+        <span><span class="key a"></span>A</span><span><span class="key b"></span>B</span>
+        <span class="quiet">Red bands are flagged frames. Click a chart to jump there.</span></div>
+      <div id="charts"></div>
+    </section>
+  </main>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const words = (check) => check.replaceAll("_", " ");
+const slider = $("#track input");
+let report, data, episode, findings = [], row = 0, timer = null, wanted = 0;
+
+const layout = new URLSearchParams(location.search).get("layout");
+if (layout) document.body.dataset.layout = layout;
+
+async function start() {
+  report = await (await fetch("/api/report")).json();
+  $("#source-a").textContent = `${report.a.source} (${report.a.version})`;
+  $("#source-b").textContent = `${report.b.source} (${report.b.version})`;
+  const c = report.coverage;
+  $("#coverage").textContent = `${c.episodes_compared} episodes inspected. ` +
+    `A has ${c.episodes_a}, B has ${c.episodes_b}.`;
+  $("#camera").append(...report.cameras.map((n) => new Option(n.replace("observation.images.", ""), n)));
+  $("#camera").hidden = $("#frames").hidden = !report.cameras.length;
+  if (!report.cameras.length) $("#frames").style.display = "none";
+  buildList();
+  const flagged = c.compared.filter((e) => own(e).length);
+  open(flagged[0] ?? c.compared[0]);
+}
+
+const own = (e) => report.findings.filter((f) =>
+  f.episode === e || (f.episodes ?? []).includes(e));
+
+function buildList() {
+  const inspected = report.coverage.compared;
+  const bad = inspected.filter((e) => own(e).length);
+  const good = inspected.filter((e) => !own(e).length);
+  const other = report.findings.filter((f) =>
+    f.episode === null || !(f.episodes ?? [f.episode]).some((e) => inspected.includes(e)));
+  const button = (e) => el("button", { className: "episode", onclick: () => open(e), id: `ep-${e}` },
+    `Episode ${e}`,
+    el("small", { textContent: [...new Set(own(e).map((f) => words(f.check)))].join(", ") }));
+  const line = (f) => {
+    const all = f.episodes?.length > 1 ? `episodes ${f.episodes[0]}-${f.episodes.at(-1)} ` :
+      f.episode !== null ? `episode ${f.episode} ` : "";
+    return el("div", { className: "whole" }, `${words(f.check)}: ${all}${f.feature ?? ""} `,
+      el("span", { className: "quiet", textContent: f.message }));
+  };
+  const add = (title, items, folded) => items.length && $("#list").append(folded ?
+    el("details", {}, el("summary", { textContent: `${title} (${items.length})` }), ...items) :
+    el("section", {}, el("h2", { textContent: `${title} (${items.length})` }), ...items));
+  add("Flagged episodes", bad.map(button));
+  add("Whole dataset or not inspected", other.slice(0, 50).map(line));
+  add("Notes, not regressions", report.notes.slice(0, 50).map(line));
+  add("Clean episodes", good.map(button), bad.length > 0);
+}
+
+async function open(e) {
+  if (e === undefined) return;
+  stop();
+  const ticket = ++wanted;
+  const loaded = await (await fetch(`/api/episodes/${e}`)).json();
+  if (ticket !== wanted) return;
+  episode = e; data = loaded; findings = own(e);
+  document.querySelectorAll(".episode").forEach((b) => b.setAttribute("aria-current", b.id === `ep-${e}`));
+  $("#title h1").textContent = `Episode ${e}` + (data.b.episode !== e ? ` (${data.b.episode} in B)` : "");
+  $("#title span").textContent = data.a.task + (data.b.task !== data.a.task ? ` → ${data.b.task || "no task"}` : "");
+  $("#found").replaceChildren(...(findings.length ? findings.map((f) => {
+    const dims = f.dimensions && data.names[f.feature] ?
+      " (" + f.dimensions.map((d) => data.names[f.feature][d]).join(", ") + ")" : "";
+    return el("button", { onclick: () => show(f) }, el("b", { textContent: words(f.check) }),
+      ` ${f.feature ?? ""}${dims}: ${f.message}`);
+  }) : [el("span", { className: "quiet", textContent: "No regressions in this episode." })]));
+  slider.max = data.b.timestamp.length - 1;
+  $("#marks").replaceChildren(...findings.filter((f) => f.frame_start !== null).map((f) => {
+    const n = data.b.timestamp.length;
+    const mark = el("i", { title: words(f.check) });
+    mark.style.left = `${100 * f.frame_start / n}%`;
+    mark.style.width = `${100 * (f.frame_end - f.frame_start) / n}%`;
+    return mark;
+  }));
+  const signals = ["action", "observation.state"].filter((s) => data.a[s] || data.b[s]);
+  $("#signal").replaceChildren(...signals.map((s) => new Option(s, s)));
+  if (findings.length) show(findings[0]); else { draw(); go(0); }
+}
+
+function show(f) {
+  if ([...$("#signal").options].some((o) => o.value === f.feature)) $("#signal").value = f.feature;
+  if (report.cameras.includes(f.feature)) $("#camera").value = f.feature;
+  draw();
+  const from = f.frame_start ?? 0, to = f.frame_end ?? from;
+  // The middle of a short stretch shows it best; for a long one, its start.
+  go(to - from <= 90 ? Math.floor((from + to) / 2) : from);
+}
+
+function draw() {
+  const signal = $("#signal").value;
+  const a = data.a[signal], b = data.b[signal], n = data.b.timestamp.length;
+  const names = data.names[signal] ?? [];
+  const others = ["action", "observation.state"].filter((s) => s !== signal);
+  // Clock, camera and dropped-frame findings concern every joint, so they mark every chart.
+  const mine = findings.filter((f) => !others.includes(f.feature) && f.frame_start !== null);
+  const flagged = new Set(mine.filter((f) => f.feature === signal).flatMap((f) => f.dimensions ?? names.map((_, i) => i)));
+  const order = names.map((_, i) => i).sort((x, y) => flagged.has(y) - flagged.has(x) || x - y);
+  const shift = data.path;
+  $("#charts").replaceChildren(...order.map((d) => {
+    const left = a ? shift.map((r) => a[r]?.[d] ?? null) : [];
+    const right = b ? b.map((r) => r[d] ?? null) : [];
+    const values = [...left, ...right].filter((v) => v !== null);
+    const low = Math.min(...values), high = Math.max(...values), span = high - low || 1;
+    const y = (v) => 85 - 80 * (v - low) / span;
+    const line = (points) => {
+      let out = "", pen = "M";
+      points.forEach((v, i) => { if (v === null) pen = "M"; else { out += `${pen}${i} ${y(v).toFixed(2)}`; pen = "L"; } });
+      return out;
+    };
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const draw = (tag, attributes) => {
+      const e = document.createElementNS(svg.namespaceURI, tag);
+      for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+      svg.append(e);
+      return e;
+    };
+    svg.setAttribute("viewBox", `0 0 ${Math.max(1, n - 1)} 90`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${names[d]}, A and B over time`);
+    for (const f of mine) if (!f.dimensions || f.dimensions.includes(d))
+      draw("rect", { x: f.frame_start, y: 0, width: Math.max(1, f.frame_end - f.frame_start), height: 90 });
+    draw("path", { d: line(left), class: "a" });
+    draw("path", { d: line(right), class: "b" });
+    draw("line", { y1: 0, y2: 90, class: "cursor" });
+    const at = (ev) => {
+      const box = svg.getBoundingClientRect();
+      return Math.max(0, Math.min(n - 1, Math.round((ev.clientX - box.left) / box.width * (n - 1))));
+    };
+    svg.onclick = (ev) => go(at(ev));
+    svg.onpointermove = (ev) => readout(at(ev));
+    svg.onpointerleave = () => readout(row);
+    const text = el("span");
+    text.values = [left, right];
+    return el("div", { className: "chart" + (flagged.has(d) ? " flagged" : "") },
+      el("header", {}, el("strong", { textContent: names[d], title: names[d] }), text), svg);
+  }));
+}
+
+function readout(at) {
+  document.querySelectorAll("#charts .cursor").forEach((c) => { c.setAttribute("x1", at); c.setAttribute("x2", at); });
+  document.querySelectorAll("#charts header span").forEach((s) => {
+    if (!s.values) return;
+    const [x, y] = s.values.map((v) => v[at] == null ? "none" : v[at].toPrecision(4));
+    s.replaceChildren(el("i", { className: "key a" }), `${x}  `, el("i", { className: "key b" }), y);
+  });
+}
+
+function go(to) {
+  row = Math.max(0, Math.min(data.b.timestamp.length - 1, to));
+  slider.value = row;
+  const mate = data.path[row] ?? row;
+  $("#now").textContent = `frame ${row} / ${data.b.timestamp.length - 1}`;
+  for (const [side, r] of [["a", mate], ["b", row]]) {
+    const t = data[side].timestamp[r];
+    $(`#cap-${side}`).textContent = `frame ${r}, ${t == null ? "no time" : t.toFixed(3) + " s"}`;
+    if (report.cameras.length) $(`#img-${side}`).src = address(side, r);
+  }
+  readout(row);
+}
+
+const address = (side, r) =>
+  `/api/frame/${side}/${episode}/${r}?camera=${encodeURIComponent($("#camera").value)}&run=${report.run}`;
+
+function stop() { clearInterval(timer); timer = null; $("#play").textContent = "Play"; }
+$("#play").onclick = () => {
+  if (timer) return stop();
+  $("#play").textContent = "Pause";
+  if (row >= slider.max) go(0);
+  timer = setInterval(() => {
+    // Wait for both pictures, so that A and B never drift apart on screen.
+    if (report.cameras.length && !($("#img-a").complete && $("#img-b").complete)) return;
+    if (row >= slider.max) return stop();
+    go(row + 1);
+  }, 1000 / report.b.fps);
+};
+slider.oninput = () => { stop(); go(+slider.value); };
+$("#camera").onchange = () => go(row);
+$("#signal").onchange = () => { draw(); readout(row); };
+start();
+</script>
+</body>
+</html>
