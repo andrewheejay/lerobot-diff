@@ -57,7 +57,10 @@ Flaws that A already has, and things only B has, are listed as notes and do not 
   tool says so and compares only their structure, labels and clocks.
 - Drift below 5% of a joint's range is not reported unless it is a constant delay.
 - Camera sync is judged against A, so a delay that A has too is not noticed. Neither is one in a
-  picture that hardly moves. Delays over 30 frames show up as `wrong_pictures`.
+  picture that hardly moves. Delays over 30 frames show up as `wrong_pictures`, and so
+  does very heavy compression. Episodes under 20 frames are not checked for sync, and a note says so.
+- When fps differs, values between A's neighbouring frames are accepted, so an error that small is
+  not noticed.
 
 ## Develop
 

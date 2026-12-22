@@ -37,12 +37,12 @@ The injector prints what it did. Expect exactly these seven findings and nothing
 | Episode | Finding | Where |
 |---|---|---|
 | 1 | frozen frames, `observation.images.up` | frames 60-99 |
-| 2 | action divergence, 5 frames later | whole episode |
+| 2 | action divergence, 5 frames later | most of the episode |
 | 3 | timestamp jitter | frame 80 |
 | 4 | frozen frames, `observation.state` | frames 60-99 |
 | 5 | dropped frames, 12 | frame 70 |
 | 6 | camera out of sync, `observation.images.side`, 4 frames behind | whole episode |
-| 7 | wrong pictures, `observation.images.side` | whole episode |
+| 7 | wrong pictures, `observation.images.side` | most of the episode |
 
 ## 5. Look at the viewer
 

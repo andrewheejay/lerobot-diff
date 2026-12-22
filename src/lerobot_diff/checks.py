@@ -123,12 +123,17 @@ class Divergence:
 
 
 def divergence(
-    a: np.ndarray, b: np.ndarray, scale: np.ndarray, ignore: np.ndarray
+    a: np.ndarray, b: np.ndarray, scale: np.ndarray, ignore: np.ndarray, target: np.ndarray
 ) -> Divergence | None:
-    """Values that are off by MAX_ERROR of their own dimension's range, or a consistent delay."""
-    error = np.nan_to_num(np.abs(b - a) / scale)
+    """Values that are off by MAX_ERROR of their own dimension's range, or a consistent delay.
+
+    target is what b should be: a itself, unless b was resampled.
+    """
+    error = np.nan_to_num(np.abs(b - target) / scale)
     error[ignore] = 0
     limit = MAX_ERROR * (1 - 1e-3)  # float32 rounding must not decide the borderline
+    if not (error > 1e-3).any():
+        return None
     lag = _lag(a, b, scale, ignore)
     over = error >= limit
     if not over.any():
@@ -203,10 +208,11 @@ def still_video(x: np.ndarray) -> list[tuple[int, int]]:
     return [(s, e + 1) for s, e in runs(step < STILL) if e + 1 - s >= MIN_FREEZE]
 
 
-# Measured on SO-101, ALOHA and PushT video: good conversions, re-encoded or not, always fit best
-# at lag 0 and leave under 3% of the camera's own movement unexplained. A delay of one frame at
-# least halves the error at the right lag, and another episode leaves about 45% or more.
+# Measured on SO-101, ALOHA and PushT video: good conversions, re-encoded at usual quality or not,
+# always fit best at lag 0 and leave under 3% of the camera's own movement unexplained. With a
+# delay of even one frame, the right lag at least halves the error.
 WINDOW = 30  # frames
+MIN_PICTURES = 20
 MAX_PICTURE_LAG = 30  # frames
 MIN_GAIN = 0.05  # grey levels that the right lag must win on average
 UNEXPLAINED = 0.15  # of the camera's own movement: up to this, a lag accounts for the pictures
@@ -223,19 +229,23 @@ class PictureFault:
 def picture_fault(a: np.ndarray, b: np.ndarray, ignore: np.ndarray) -> PictureFault | None:
     """Pictures of b that belong to another moment, or to no moment, of a: (frames, blocks)."""
     n = len(a)
-    if n - np.count_nonzero(ignore) < 20:
+    if n - np.count_nonzero(ignore) < MIN_PICTURES:
         return None
-    shift = np.median((b - a)[~ignore], axis=0)
-    if np.abs(shift).mean() > OTHER_SCENE:
+    if np.abs(np.median((b - a)[~ignore], axis=0)).mean() > OTHER_SCENE:
         return PictureFault([], 0, n)
-    # A constant change of contrast or brightness, as from a colour conversion, is not a fault.
-    b = b * np.clip(a[~ignore].std() / max(b[~ignore].std(), 1e-6), 0.7, 1.4)
-    b = b - np.median((b - a)[~ignore], axis=0)
 
-    lags = [lag for lag in range(-MAX_PICTURE_LAG, MAX_PICTURE_LAG + 1) if abs(lag) < n]
+    top = min(MAX_PICTURE_LAG, n - MIN_PICTURES)
+    lags = list(range(-top, top + 1))
     errors = np.full((len(lags), n), np.nan)  # how badly each lag explains each frame
     for row, lag in zip(errors, lags, strict=True):
         x, y = _lagged(a, b, lag)
+        good = ~_lagged(ignore, ignore, lag)[1]
+        if np.count_nonzero(good) < MIN_PICTURES:
+            continue
+        # A constant change of contrast or brightness, as from a colour conversion, is no fault.
+        # It has to be judged on matching pictures, so once for every lag.
+        y = y * np.clip(x[good].std() / max(y[good].std(), 1e-6), 0.7, 1.4)
+        y = y - np.median((y - x)[good], axis=0)
         row[max(lag, 0) : n + min(lag, 0)] = np.abs(x - y).mean(axis=1)
     errors[:, ignore] = np.nan
     now = errors[lags.index(0)]
@@ -246,7 +256,7 @@ def picture_fault(a: np.ndarray, b: np.ndarray, ignore: np.ndarray) -> PictureFa
     width = min(WINDOW, n)
     for start in sorted({*range(0, n - width + 1, WINDOW // 2), n - width}):
         part = errors[:, start : start + width]
-        usable = np.count_nonzero(np.isfinite(part), axis=1) >= min(20, width)
+        usable = np.count_nonzero(np.isfinite(part), axis=1) >= min(MIN_PICTURES, width)
         if not usable[lags.index(0)]:
             continue
         mean = np.full(len(lags), np.inf)
@@ -259,6 +269,12 @@ def picture_fault(a: np.ndarray, b: np.ndarray, ignore: np.ndarray) -> PictureFa
             wrong.append(start)
     if late and len(late) >= len(wrong):  # episodes of one task look alike for a moment
         found = sorted({lag for lag, _ in late})
+        # Near the ends a window cannot test long lags and settles for a shorter one. If one of
+        # the lags fits all the windows about as well, the delay is constant.
+        for lag in sorted(found, key=[lag for lag, _ in late].count, reverse=True):
+            if all(_fits(errors, lags, lag, own, s, width, movement) for own, s in late):
+                found = [lag]
+                break
         if len(found) > 1:  # the delay changes along the way
             return PictureFault(found, late[0][1], late[-1][1] + width)
         gain = np.nan_to_num(now - errors[lags.index(found[0])])
@@ -266,6 +282,16 @@ def picture_fault(a: np.ndarray, b: np.ndarray, ignore: np.ndarray) -> PictureFa
     if wrong:
         return PictureFault([], wrong[0], wrong[-1] + width)
     return None
+
+
+def _fits(
+    errors: np.ndarray, lags: list[int], lag: int, own: int, start: int, width: int, movement: float
+) -> bool:
+    ours, theirs = (errors[lags.index(k), start : start + width] for k in (lag, own))
+    both = np.isfinite(ours) & np.isfinite(theirs)
+    if not both.any():
+        return True
+    return bool(ours[both].mean() <= theirs[both].mean() + max(MIN_GAIN, 0.02 * movement))
 
 
 def _best_stretch(gain: np.ndarray) -> tuple[int, int]:

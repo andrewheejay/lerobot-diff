@@ -45,6 +45,7 @@ class EpisodeData:
     timestamp: np.ndarray
     frame_index: np.ndarray | None
     text: dict[str, list[Any]]  # annotation columns, one entry per frame
+    skipped: list[str]  # columns of a kind that cannot be compared
 
     def __len__(self) -> int:
         return len(self.timestamp)
@@ -198,11 +199,11 @@ class Dataset:
             try:
                 columns_ = self.load(e).columns
                 values = [f(columns_[s], axis=0) for s in signals for f in (np.mean, np.std)]
-                rows.append(np.nan_to_num(_joined(values)))
+                rows.append(_joined(values))
             except (DatasetError, KeyError):
                 rows.append(np.empty(0))
         width = max(len(r) for r in rows)
-        return np.stack([r if len(r) == width else np.full(width, 1e9) for r in rows])
+        return np.stack([r if len(r) == width else np.full(width, np.nan) for r in rows])
 
     def ranges(self, feature: str) -> np.ndarray | None:
         """max - min of every dimension over the whole dataset, if meta/stats.json has it."""
@@ -258,28 +259,34 @@ class Dataset:
             table = self._table(ep, None)
             columns: dict[str, np.ndarray] = {}
             text: dict[str, list[Any]] = {}
+            skipped: list[str] = []
             for name in table.column_names:
                 kind = table.schema.field(name).type
                 if name in BOOKKEEPING:
                     continue
-                if pa.types.is_string(kind) or pa.types.is_large_string(kind):
-                    text[name] = table[name].to_pylist()
-                elif name.startswith("language_"):
-                    text[name] = table[name].to_pylist()
-                elif (
-                    self.features.get(name, {})
-                    .get("dtype", "")
-                    .startswith(("float", "int", "bool"))
-                ):
+                leaf = kind
+                while pa.types.is_nested(leaf) and hasattr(leaf, "value_type"):
+                    leaf = leaf.value_type
+                number = pa.types.is_integer(leaf) or pa.types.is_floating(leaf)
+                if number or pa.types.is_boolean(leaf):
                     columns[name] = _matrix(table[name])
+                elif "string" in str(kind):  # text, lists of text, or language_* rows
+                    text[name] = table[name].to_pylist()
+                else:
+                    skipped.append(name)
             tasks = [self.task_names.get(i) or "" for i in table["task_index"].to_pylist()]
             text["task"] = tasks
-            if self.subtask_names and "subtask_index" in table.column_names:
+            if "subtask_index" in table.column_names:
                 indices = table["subtask_index"].to_pylist()
-                text["subtask"] = [self.subtask_names.get(i) or "" for i in indices]
+                if self.subtask_names:
+                    text["subtask"] = [self.subtask_names.get(i) or "" for i in indices]
+                else:  # no meta/subtasks.parquet: the bare numbers are all there is
+                    text["subtask_index"] = ["" if i is None else f"#{i}" for i in indices]
             index = table["frame_index"] if "frame_index" in table.column_names else None
             frame_index = None if index is None else _matrix(index)[:, 0]
-            return EpisodeData(columns, _matrix(table["timestamp"])[:, 0], frame_index, text)
+            return EpisodeData(
+                columns, _matrix(table["timestamp"])[:, 0], frame_index, text, skipped
+            )
         except DatasetError:
             raise
         except Exception as e:

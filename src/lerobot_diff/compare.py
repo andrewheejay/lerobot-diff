@@ -114,16 +114,18 @@ def pair_episodes(
     lengths_a = [e.length for e in a.episodes]
     lengths_b = [e.length for e in b.episodes]
     in_order = list(zip(a.episodes, b.episodes, strict=False))
-    if lengths_a == lengths_b and len(set(lengths_a)) > 1:
-        return in_order, [], []  # equal, varied lengths already prove the order
+    if lengths_a == lengths_b and len(set(lengths_a)) == len(lengths_a):
+        return in_order, [], []  # equal lengths that never repeat already prove the order
     signals = [s for s in shared_signals(a, b) if s.startswith(MOTION)]
     if not signals:  # nothing to recognise an episode by
         shared = len(in_order)
         return in_order, a.episodes[shared:], b.episodes[shared:]
-    signs_a = a.signatures(signals)
+    if len(lengths_a) * len(lengths_b) > 4e7:  # too many to compare all with all
+        signals = []
+    signs_a = a.signatures(signals) if signals else None
     signs_b = b.signatures(signals) if signs_a is not None else None
     usable = signs_a is not None and signs_b is not None and signs_a.shape[1] == signs_b.shape[1]
-    if usable and len(lengths_a) * len(lengths_b) <= 4e7:
+    if usable:
         assert signs_a is not None and signs_b is not None
         chosen = _nearest(np.c_[lengths_a, signs_a], np.c_[lengths_b, signs_b])
         # If one signal was changed everywhere, another one alone may still identify an episode.
@@ -158,14 +160,16 @@ def pair_episodes(
 
 def _nearest(a: np.ndarray, b: np.ndarray) -> dict[int, int]:
     """Rows of a and b that are clearly each other's best match."""
-    spread = np.maximum(a.std(axis=0), 1e-9 + 1e-6 * np.abs(a).max(axis=0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a statistic that is NaN everywhere
+        spread = np.maximum(np.nanstd(a, axis=0), 1e-9 + 1e-6 * np.nanmax(np.abs(a), axis=0))
     a, b = a / spread, b / spread
 
     def best(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         index, sure = np.empty(len(x), dtype=int), np.empty(len(x), dtype=bool)
         for i, row in enumerate(x):
             # Each number counts at most 1, so one broken joint cannot outvote the others.
-            distance = np.minimum(np.abs(y - row), 1).mean(axis=1)
+            distance = np.minimum(np.nan_to_num(np.abs(y - row), nan=1), 1).mean(axis=1)
             index[i] = np.argmin(distance)
             nearest = distance[index[i]]
             others = np.delete(distance, index[i])
@@ -263,7 +267,7 @@ def shared_signals(a: Dataset, b: Dataset) -> list[str]:
     """Every numeric column that both have in the same width."""
     names = []
     for name, feature in a.features.items():
-        numeric = feature["dtype"].startswith(("float", "int", "bool"))
+        numeric = feature["dtype"].startswith(("float", "int", "uint", "bool"))
         if name in b.features and name not in BOOKKEEPING and numeric:
             if np.prod(feature["shape"]) == np.prod(b.features[name]["shape"]):
                 names.append(name)
@@ -280,8 +284,13 @@ def _scales(report: Report, pool: ThreadPoolExecutor) -> dict[str, np.ndarray]:
     """Per signal, the size that 100% error stands for in each dimension: A's range."""
     scales: dict[str, np.ndarray] = {}
     episodes: list[EpisodeData | None] | None = None
+    first = next(filter(None, (_readable(report.a, x) for x, _ in report.compared)), None)
     for name in report.signals:
-        size = int(np.prod(report.a.features[name]["shape"]))
+        if first is None or name not in first.columns:
+            message = "listed in A's metadata but absent from its data, so not compared"
+            report.notes.append(Finding("not_compared", message, feature=name))
+            continue
+        size = first.columns[name].shape[1]  # what is stored counts, not what metadata claims
         span = report.a.ranges(name)
         if span is None or span.shape != (size,) or not np.isfinite(span).all():
             if episodes is None:
@@ -294,8 +303,6 @@ def _scales(report: Report, pool: ThreadPoolExecutor) -> dict[str, np.ndarray]:
                 for e in episodes
                 if e and name in e.columns and e.columns[name].shape[1] == size
             ]
-            if not parts:
-                continue
             values = np.concatenate(parts)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)  # a column of only NaN
@@ -359,16 +366,21 @@ def _compare_pair(
     signals = []
     for name, scale in scales.items():
         if name not in a.columns or a.columns[name].shape[1] != len(scale):
+            message = "A stores this episode differently from its others, so not compared"
+            notes.append(Finding("not_compared", message, x.index, name))
             continue
         if name not in b.columns:
             add("schema_mismatch", "listed in B's metadata but absent from its data", name)
         elif b.columns[name].shape[1] != len(scale):
             width = b.columns[name].shape[1]
-            message = f"B's data has {width} values per frame, its metadata says {len(scale)}"
+            message = f"B's data has {width} values per frame, A's has {len(scale)}"
             add("schema_mismatch", message, name)
         else:
             signals.append(name)
 
+    for name in a.skipped:
+        message = "neither numbers nor text, so not compared"
+        notes.append(Finding("not_compared", message, x.index, name))
     if y.length != len(b) and x.length == len(a):
         message = f"B's metadata says {y.length} frames, its data has {len(b)}"
         add("wrong_metadata", message, "length")
@@ -400,9 +412,14 @@ def _compare_pair(
             add("extra_frames", message, frame_start=start, frame_end=end, count=count)
         for name in signals:
             left, right = a.columns[name][rows_a], b.columns[name][rows_b]
-            _compare_signal(add, name, left, right, scales[name], rows_b)
+            target = left
+            if report.a.fps != report.b.fps and len(a) != len(b):
+                target = _closest(a.columns[name], right, rows_a, report.a.fps / report.b.fps)
+            _compare_signal(add, name, left, right, scales[name], rows_b, target)
     _compare_clock(report, x, y, a, b, rows_a, rows_b, same, add, notes)
-    _compare_text(x, a, b, rows_a, rows_b, same, bool(lost or gained), add, notes)
+    # Renumbering after a drop may move label times by as much as was dropped.
+    slack = 0.02 + sum(count for _, count in lost + gained) / report.b.fps
+    _compare_text(x, a, b, rows_a, rows_b, same, slack, add, notes)
     for camera in report.cameras:
         _compare_camera(report, pair, camera, a, b, rows_a, rows_b, same, bool(lost), add, notes)
 
@@ -425,7 +442,8 @@ def _line_up(
     base = np.arange(na)
     ratio = report.b.fps / report.a.fps
     if ratio != 1 and abs(na * ratio - nb) < abs(na - nb):  # B was resampled to a new rate
-        base = np.minimum((np.arange(round(na * ratio)) / ratio).round().astype(int), na - 1)
+        base = np.floor(np.arange(round(na * ratio)) / ratio + 0.5).astype(int)
+        base = np.minimum(base, na - 1)
         if abs(len(base) - nb) == 1:  # which end frame survives is a matter of rounding
             shared = np.arange(min(len(base), nb))
             return base[shared], shared, [], []
@@ -448,6 +466,17 @@ def _line_up(
     return base, path, [], gained
 
 
+def _closest(a: np.ndarray, b: np.ndarray, rows: np.ndarray, step: float) -> np.ndarray:
+    """b, limited to the values A has around the same moment.
+
+    Resampling may pick the frame before or after, or blend them, and all of those are fine.
+    """
+    around = range(-1, int(np.ceil(step)) + 1)
+    near = np.stack([a[np.clip(rows + k, 0, len(a) - 1)] for k in around])
+    low, high = near.min(axis=0), near.max(axis=0)
+    return np.asarray(np.where(np.isfinite(b), np.clip(b, low, high), a[rows]))
+
+
 def _compare_signal(
     add: Callable[..., None],
     name: str,
@@ -455,6 +484,7 @@ def _compare_signal(
     b: np.ndarray,
     scale: np.ndarray,
     rows_b: np.ndarray,
+    target: np.ndarray,
 ) -> None:
     def where(start: int, end: int) -> dict[str, int]:
         return {"frame_start": int(rows_b[start]), "frame_end": int(rows_b[end - 1]) + 1}
@@ -474,7 +504,7 @@ def _compare_signal(
         span = where(hit[0], hit[-1] + 1)
         add(check, message, name, count=len(hit), dimensions=dims, **span)
 
-    off = checks.divergence(a, b, scale, explained)
+    off = checks.divergence(a, b, scale, explained, target)
     if off:
         hit = np.flatnonzero(off.frames)
         message = f"off by up to {off.worst:.1%} of range in {len(hit)} of {len(b)} frames"
@@ -566,15 +596,14 @@ def _compare_text(
     rows_a: np.ndarray,
     rows_b: np.ndarray,
     same: bool,
-    resized: bool,
+    slack: float,
     add: Callable[..., None],
     notes: list[Finding],
 ) -> None:
     """Labels are compared frame by frame, so one that moves or stops halfway is noticed too."""
     for name in sorted(a.text.keys() | b.text.keys()):
-        # Dropped frames shift the start times inside persistent labels; the frames still line up.
-        before = [_labels(c, not resized) for c in a.text.get(name, [None] * len(a))]
-        after = [_labels(c, not resized) for c in b.text.get(name, [None] * len(b))]
+        before = [_labels(c) for c in a.text.get(name, [None] * len(a))]
+        after = [_labels(c) for c in b.text.get(name, [None] * len(b))]
         old, new = _distinct(before), _distinct(after)
         if not old and not new:
             continue
@@ -598,6 +627,13 @@ def _compare_text(
                 notes.append(Finding("language_added", message, x.index, name))
                 continue
             else:
+                cells = [
+                    (a.text[name][i], b.text[name][j]) for i, j in zip(rows_a, rows_b, strict=True)
+                ]
+                moved = max((_moved(p, q) for p, q in cells), default=0.0)
+                if moved > slack:
+                    message = f"{_short(old)}: start times moved by up to {moved:.2f} s"
+                    add("language_changed", message, name)
                 continue
         elif old == new:
             continue
@@ -611,14 +647,24 @@ def _compare_text(
             add("language_changed", message, name, **where)
 
 
-def _labels(cell: Any, with_time: bool) -> tuple[str, ...]:
+def _moved(before: Any, after: Any) -> float:
+    """How far the start times inside two otherwise equal language_persistent cells differ."""
+    if before is after or not isinstance(before, list) or not isinstance(after, list):
+        return 0.0
+    gaps = [
+        abs((p.get("timestamp") or 0.0) - (q.get("timestamp") or 0.0))
+        for p, q in zip(before, after, strict=False)
+        if isinstance(p, dict) and isinstance(q, dict)
+    ]
+    return max(gaps, default=0.0)
+
+
+def _labels(cell: Any) -> tuple[str, ...]:
     """The labels on one frame, whatever form the column has."""
     found = []
     for row in cell if isinstance(cell, list) else [cell]:
         if isinstance(row, dict):
-            known = {k: v for k, v in row.items() if v is not None}
-            if "timestamp" in known:
-                known["timestamp"] = round(known["timestamp"], 2) if with_time else 0
+            known = {k: v for k, v in row.items() if v is not None and k != "timestamp"}
             found.append(json.dumps(known, sort_keys=True, default=str))
         elif row:
             found.append(str(row))
@@ -700,12 +746,15 @@ def _compare_camera(
         add("frozen_frames", message, camera, count=end - start, **span)
         frozen[start:end] = True
 
+    if len(left) - np.count_nonzero(frozen) < checks.MIN_PICTURES:
+        message = f"fewer than {checks.MIN_PICTURES} pictures, too few to check camera sync"
+        notes.append(Finding("not_compared", message, pair[0].index, camera))
     fault = checks.picture_fault(left, right, frozen)
     if fault is None:
         return
     span = {"frame_start": int(rows_b[fault.start]), "frame_end": int(rows_b[fault.end - 1]) + 1}
     if not fault.lags:
-        message = "pictures do not match A's at this or any nearby moment"
+        message = "pictures match no nearby moment of A's (wrong episode, or heavy quality loss)"
         add("wrong_pictures", message, camera, **span)
         return
     lag = max(fault.lags, key=abs)
