@@ -58,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\r\033[K{text}", end="", file=sys.stderr, flush=True)
 
     try:
+        if args.json and not args.json.parent.is_dir():
+            raise OSError(f"--json: no such folder: {args.json.parent}")
         progress("reading metadata")
         with ThreadPoolExecutor(2) as pool:
             a, b = pool.map(Dataset, (args.a, args.b))
@@ -87,20 +89,24 @@ def render(report: Report) -> str:
         f"B  {b.spec}  ({b.version}, {len(b.episodes)} episodes, {b.fps:g} fps)",
         "",
     ]
-    done, total = len(report.compared), len(report.pairs)
+    done, total = len(report.inspected), len(report.pairs)
     cameras = f"{len(report.cameras)} camera{'s' * (len(report.cameras) != 1)}"
     lines.append(f"Inspected {done} of {total} episodes frame by frame, {cameras}.")
-    if done < total:
+    if len(report.compared) < total:
         lines.append(
             "The rest were checked by metadata only. Use --max-episodes all for every one."
         )
     if not report.cameras and a.cameras:
         lines.append("Camera pictures were not checked.")
+    if not report.signals:
+        lines.append("The two have no numeric column in common, so no motion was compared.")
     lines.append("")
     if report.findings:
         lines.append(f"REGRESSIONS in B: {len(report.findings)}")
         lines += _grouped(report.findings)
-        strangers = sum(f.count or 1 for f in report.findings if f.check == "different_recording")
+        strangers = sum(
+            len(f.episodes or [0]) for f in report.findings if f.check == "different_recording"
+        )
         if done and strangers >= done / 2:
             lines += [
                 "",

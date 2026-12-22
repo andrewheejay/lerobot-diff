@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -42,6 +43,7 @@ class EpisodeData:
 
     columns: dict[str, np.ndarray]  # numeric: (frames, dims), float64
     timestamp: np.ndarray
+    frame_index: np.ndarray | None
     text: dict[str, list[Any]]  # annotation columns, one entry per frame
 
     def __len__(self) -> int:
@@ -84,8 +86,10 @@ class Dataset:
         self.cameras = [k for k, f in self.features.items() if f["dtype"] in ("video", "image")]
         try:
             self.task_names = self._names("tasks", "task")
-            has_subtasks = "subtask_index" in self.features
-            self.subtask_names = self._names("subtasks", "subtask") if has_subtasks else {}
+            self.subtask_names: dict[int, str] = {}
+            if "subtask_index" in self.features:
+                with contextlib.suppress(FileNotFoundError):  # optional file
+                    self.subtask_names = self._names("subtasks", "subtask")
             self.episodes = self._episode_meta()
         except Exception as e:
             raise DatasetError(f"{spec}: cannot read episode metadata ({_brief(e)})") from e
@@ -170,32 +174,35 @@ class Dataset:
         high = int(match[2]) if match[2] else float("inf")
         self.episodes = [e for e in self.episodes if low <= e.index < high]
 
-    def signatures(self) -> list[tuple[Any, ...]] | None:
-        """Something per episode that survives renumbering: rounded action mean and spread."""
-        wanted = {e.index for e in self.episodes}
-        by_index: dict[int, tuple[Any, ...]] = {}
+    def signatures(self, signals: list[str]) -> np.ndarray | None:
+        """(episodes, numbers): mean and spread of each signal, which survive renumbering."""
+        names = [f"{s}/{k}" for s in signals for k in ("mean", "std")]
+        found: dict[int, np.ndarray] = {}
         try:
             if self.v3:
-                columns = ["episode_index", "stats/action/mean", "stats/action/std"]
+                columns = ["episode_index", *(f"stats/{n}" for n in names)]
                 for path in self._episode_files():
                     for r in self._parquet_file(path).read(columns=columns).to_pylist():
-                        by_index[r["episode_index"]] = _rounded(r[columns[1]], r[columns[2]])
+                        found[r["episode_index"]] = _joined([r[c] for c in columns[1:]])
             else:
                 for line in self._bytes("meta/episodes_stats.jsonl").splitlines():
                     r = json.loads(line)
-                    s = r["stats"]["action"]
-                    by_index[r["episode_index"]] = _rounded(s["mean"], s["std"])
+                    values = [r["stats"][s][k] for s in signals for k in ("mean", "std")]
+                    found[r["episode_index"]] = _joined(values)
+            return np.stack([found[e.index] for e in self.episodes])
         except Exception:  # these stats are optional
-            by_index = {}
-        if not wanted <= by_index.keys():
-            if self.is_hub or "action" not in self.features:
+            if self.is_hub or not signals:
                 return None
-            for e in self.episodes:
-                action = self.load(e).columns.get("action")
-                if action is None:
-                    return None
-                by_index[e.index] = _rounded(action.mean(0), action.std(0))
-        return [by_index[e.index] for e in self.episodes]
+        rows = []
+        for e in self.episodes:
+            try:
+                columns_ = self.load(e).columns
+                values = [f(columns_[s], axis=0) for s in signals for f in (np.mean, np.std)]
+                rows.append(np.nan_to_num(_joined(values)))
+            except (DatasetError, KeyError):
+                rows.append(np.empty(0))
+        width = max(len(r) for r in rows)
+        return np.stack([r if len(r) == width else np.full(width, 1e9) for r in rows])
 
     def ranges(self, feature: str) -> np.ndarray | None:
         """max - min of every dimension over the whole dataset, if meta/stats.json has it."""
@@ -259,14 +266,20 @@ class Dataset:
                     text[name] = table[name].to_pylist()
                 elif name.startswith("language_"):
                     text[name] = table[name].to_pylist()
-                elif self.features.get(name, {}).get("dtype", "").startswith(("float", "int")):
+                elif (
+                    self.features.get(name, {})
+                    .get("dtype", "")
+                    .startswith(("float", "int", "bool"))
+                ):
                     columns[name] = _matrix(table[name])
             tasks = [self.task_names.get(i) or "" for i in table["task_index"].to_pylist()]
             text["task"] = tasks
             if self.subtask_names and "subtask_index" in table.column_names:
                 indices = table["subtask_index"].to_pylist()
                 text["subtask"] = [self.subtask_names.get(i) or "" for i in indices]
-            return EpisodeData(columns, _matrix(table["timestamp"])[:, 0], text)
+            index = table["frame_index"] if "frame_index" in table.column_names else None
+            frame_index = None if index is None else _matrix(index)[:, 0]
+            return EpisodeData(columns, _matrix(table["timestamp"])[:, 0], frame_index, text)
         except DatasetError:
             raise
         except Exception as e:
@@ -305,16 +318,39 @@ class Dataset:
 
 
 def _matrix(column: pa.ChunkedArray) -> np.ndarray:
+    """(frames, dims). Nulls and infinities become NaN: neither is a usable value."""
     array = column.combine_chunks()
     n = len(array)
-    while pa.types.is_nested(array.type):
-        array = array.flatten()
-    values = np.asarray(array.to_numpy(zero_copy_only=False), dtype=np.float64)
-    return values.reshape(n, -1) if n else values.reshape(0, 1)
+    if array.null_count and pa.types.is_nested(array.type):
+        cells = array.to_pylist()
+        width = max((np.size(c) for c in cells if c is not None), default=1)
+        empty = [np.nan] * width
+        values = np.array([empty if c is None else np.ravel(c) for c in cells], dtype=np.float64)
+    else:
+        while pa.types.is_nested(array.type):
+            array = array.flatten()
+        if pa.types.is_boolean(array.type):
+            array = array.cast(pa.int8())
+        values = np.array(array.to_numpy(zero_copy_only=False), dtype=np.float64)
+    values = values.reshape(n, -1)
+    values[~np.isfinite(values)] = np.nan
+    return values
 
 
-def _rounded(*vectors: Any) -> tuple[Any, ...]:
-    return tuple(f"{x:.4g}" for v in vectors for x in np.ravel(np.asarray(v, float)))
+def _joined(vectors: list[Any]) -> np.ndarray:
+    return np.concatenate([np.ravel(np.asarray(v, float)) for v in vectors])
+
+
+def is_connection_problem(e: BaseException, data: Dataset) -> bool:
+    """The Hub could not be reached, which says nothing about the dataset."""
+    cause = e.__cause__ or e
+    if not data.is_hub or isinstance(cause, FileNotFoundError):
+        return False
+    return isinstance(cause, OSError) or type(cause).__module__.split(".")[0] in (
+        "httpx",
+        "httpcore",
+        "requests",
+    )
 
 
 def _brief(e: Exception) -> str:

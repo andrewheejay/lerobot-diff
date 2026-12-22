@@ -162,8 +162,23 @@ def not_finite(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def clock_faults(ts: np.ndarray, fps: float) -> np.ndarray:
-    """Per frame: the step that leads to it is not 1/fps."""
-    return np.asarray(np.r_[False, np.abs(np.diff(ts) - 1 / fps) > CLOCK_TOLERANCE])
+    """Per frame: it has no time, or the step that leads to it is not 1/fps."""
+    on_time = np.abs(np.diff(ts) - 1 / fps) <= _tolerance(ts)[1:]
+    return np.asarray(np.r_[~np.isfinite(ts[:1]), ~on_time])
+
+
+def clock_offset(ts: np.ndarray, expected: np.ndarray) -> np.ndarray:
+    """Seconds away from where the clock should be; 0 when close enough.
+
+    Steps that are each a hair too long pass clock_faults, but they add up.
+    """
+    off = ts - expected
+    return np.asarray(np.where(np.abs(off) > 10 * _tolerance(ts), off, 0.0))
+
+
+def _tolerance(ts: np.ndarray) -> np.ndarray:
+    """Float32 seconds get coarser as an episode gets longer."""
+    return np.asarray(CLOCK_TOLERANCE + np.spacing(np.abs(ts).astype(np.float32)))
 
 
 # -- cameras ---------------------------------------------------------------------------------

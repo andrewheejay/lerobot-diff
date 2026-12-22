@@ -228,7 +228,8 @@ async function open(e) {
     mark.style.width = `${100 * (f.frame_end - f.frame_start) / n}%`;
     return mark;
   }));
-  const signals = ["action", "observation.state"].filter((s) => data.a[s] || data.b[s]);
+  const signals = report.signals.filter((s) => data.a[s] || data.b[s]);
+  signals.sort((x, y) => y.startsWith("action") - x.startsWith("action"));
   $("#signal").replaceChildren(...signals.map((s) => new Option(s, s)));
   if (findings.length) show(findings[0]); else { draw(); go(0); }
 }
@@ -246,7 +247,7 @@ function draw() {
   const signal = $("#signal").value;
   const a = data.a[signal], b = data.b[signal], n = data.b.timestamp.length;
   const names = data.names[signal] ?? [];
-  const others = ["action", "observation.state"].filter((s) => s !== signal);
+  const others = report.signals.filter((s) => s !== signal);
   // Clock, camera and dropped-frame findings concern every joint, so they mark every chart.
   const mine = findings.filter((f) => !others.includes(f.feature) && f.frame_start !== null);
   const flagged = new Set(mine.filter((f) => f.feature === signal).flatMap((f) => f.dimensions ?? names.map((_, i) => i)));

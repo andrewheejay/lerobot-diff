@@ -27,7 +27,7 @@ class Pages:
 
     def __init__(self, report: Report):
         self.report = report
-        self.pairs = {a.index: (a, b) for a, b in report.compared}
+        self.pairs = {a.index: (a, b) for a, b in report.inspected}
         self.html = files("lerobot_diff").joinpath("viewer.html").read_bytes()
         self.run = uuid.uuid4().hex[:8]  # lets the browser cache frames, but only for this run
         self._locks: dict[tuple[Any, ...], threading.Lock] = {}
@@ -39,7 +39,11 @@ class Pages:
         return (self.report.a, pair[0]) if side == "a" else (self.report.b, pair[1])
 
     def summary(self) -> dict[str, Any]:
-        return self.report.as_dict() | {"cameras": self.report.cameras, "run": self.run}
+        return self.report.as_dict() | {
+            "cameras": self.report.cameras,
+            "signals": self.report.signals,
+            "run": self.run,
+        }
 
     def episode(self, episode: int) -> dict[str, Any]:
         out: dict[str, Any] = {"path": self.report.alignment[episode], "names": {}}
@@ -47,7 +51,7 @@ class Pages:
             data, meta = self._side(side, episode)
             loaded = data.load(meta)
             out[side] = {"episode": meta.index, "timestamp": _plain(loaded.timestamp)}
-            for name in ("action", "observation.state"):
+            for name in self.report.signals:
                 if name in loaded.columns:
                     out[side][name] = _plain(loaded.columns[name])
                     out["names"].setdefault(name, _dimension_names(data.features[name]))

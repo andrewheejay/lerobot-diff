@@ -34,13 +34,15 @@ episodes were inspected.
 | Finding | Meaning |
 |---|---|
 | `action_divergence`, `state_drift` | A value is off by 5% of its joint's range or more, is NaN, or runs late |
+| `signal_drift` | The same, for any other numeric column |
 | `frozen_frames` | A signal or camera repeats for 8 frames or more while A's moves |
 | `dropped_frames`, `extra_frames` | Rows are missing or added, even if timestamps were renumbered |
-| `timestamp_jitter` | A step differs from 1/fps by more than 0.1 ms, and A's does not |
+| `timestamp_jitter` | A step differs from 1/fps by more than 0.1 ms, or the clock starts late or runs away, and A's does not |
 | `language_missing`, `language_changed` | A task, subtask or other label is gone or different |
 | `missing_episode`, `fps_mismatch`, `schema_mismatch` | The datasets are built differently |
+| `wrong_metadata` | B's metadata contradicts its own rows |
 | `different_recording` | The motion does not match at all, so frames cannot be compared |
-| `unreadable_video` | B's video cannot be decoded |
+| `unreadable_video`, `unreadable_episode` | B's video or rows cannot be read |
 
 Flaws that A already has, and things only B has, are listed as notes and do not affect the exit code.
 
@@ -49,7 +51,8 @@ Flaws that A already has, and things only B has, are listed as notes and do not 
 - Two different sets of demonstrations, such as a train and a test split, share no recordings. The
   tool says so and compares only their structure, labels and clocks.
 - Drift below 5% of a joint's range is not reported unless it is a constant delay.
-- A camera that shows the wrong picture, but a moving one, is not detected.
+- Camera pictures are only checked for freezes and missing frames. A camera that shows the wrong
+  episode, or lags behind the robot, is not detected.
 
 ## Develop
 
