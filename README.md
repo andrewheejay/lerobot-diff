@@ -1,20 +1,45 @@
 # lerobot-diff
 
+![The viewer on a damaged dataset: A moves while B is frozen](docs/viewer.png)
+
 Compares two LeRobot datasets, or two versions of one, and flags what got worse: actions that no
-longer match, state drift, frozen or dropped frames, irregular timestamps, and lost or changed
-language labels.
+longer match, state drift, frozen or dropped frames, cameras out of sync, irregular timestamps, and
+lost or changed language labels.
+
+With [uv](https://docs.astral.sh/uv/) installed, this checks a Hub dataset's v3.0 conversion:
+
+    uvx --from git+https://github.com/andrewheejay/lerobot-diff lerobot-diff lerobot/pusht@v2.1 lerobot/pusht@v3.0
+
+Here it is on a copy of
+[`lerobot/svla_so101_pickplace`](https://huggingface.co/datasets/lerobot/svla_so101_pickplace) that
+was damaged on purpose in seven places (`scripts/inject_defects.py`). It takes about 16 seconds on
+an M5 Max MacBook:
+
+    $ lerobot-diff original damaged
+    A  original  (v3.0, 50 episodes, 30 fps)
+    B  damaged  (v3.0, 50 episodes, 30 fps)
+
+    Inspected 50 of 50 episodes frame by frame, 2 cameras.
+
+    REGRESSIONS in B: 7
+      action divergence    episode 2, frames 27-201, action dim 0,1,2,3,4,5: runs 5 frames later than A; off by up to 79.2% of range in 147 of 230 frames
+      camera out of sync   episode 6, frames 0-223, observation.images.side: pictures run 4 frames behind the robot data, compared with A
+      dropped frames       episode 5, frame 70: 12 frames of A are missing here
+      frozen frames        episode 1, frames 60-99, observation.images.up: picture stands still for 40 frames while A's changes
+      frozen frames        episode 4, frames 60-99, observation.state: value repeats for 40 frames while A moves
+      timestamp jitter     episode 3, frame 80, timestamp: 1 irregular steps; the worst is 233.3 ms instead of 33.33 ms
+      wrong pictures       episode 7, frames 15-202, observation.images.side: pictures match no nearby moment of A's (wrong episode, or heavy quality loss)
 
 It runs on a laptop without a GPU. Hub datasets are streamed, not downloaded: comparing two
 versions of the 415 GB `lerobot/droid_1.0.1` takes about a minute.
 
 ## Use
 
-Needs [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer.
+Needs Python 3.11 or newer; uv fetches one if you have none.
 
-    git clone <this repo> && cd lerobot-diff && uv sync
-    uv run lerobot-diff lerobot/pusht@v2.1 lerobot/pusht@v3.0
-    uv run lerobot-diff ./before ./after --json report.json
-    uv run lerobot-diff ./before ./after --view
+    uv tool install git+https://github.com/andrewheejay/lerobot-diff
+    lerobot-diff ./before ./after --view
+    lerobot-diff ./before ./after --json report.json
 
 A is the reference and B is judged against it. Each can be a folder or a Hub id, in LeRobot format
 v2.x or v3.x. Add `@revision` to pick a Hub version, and `#train` or `#0:50` to pick a split or a
@@ -64,6 +89,7 @@ Flaws that A already has, and things only B has, are listed as notes and do not 
 
 ## Develop
 
-`scripts/check.sh` runs lint, types and tests. `--hub` adds a streaming test that needs the network.
+Clone the repo and run `uv sync`. `scripts/check.sh` runs lint, types and tests. `--hub` adds a
+streaming test that needs the network.
 
 Apache-2.0.

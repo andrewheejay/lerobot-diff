@@ -310,11 +310,12 @@ function neighbour(step) {
 }
 
 addEventListener("keydown", (ev) => {
-  // Menus keep their own keys, and Space still presses whichever button has the focus.
+  // Menus keep their own keys. Space still presses the focused button, except the open episode's,
+  // which keeps the focus after a click and would only open again.
   if (!data || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest("select")) return;
   const step = ev.shiftKey ? 10 : 1;
   const keys = {
-    " ": () => ev.target.closest("button, summary") ? false : play(),
+    " ": () => ev.target.closest("button:not([aria-current=true]), summary") ? false : play(),
     ArrowLeft: () => { stop(); go(row - step); },
     ArrowRight: () => { stop(); go(row + step); },
     Home: () => { stop(); go(0); },
